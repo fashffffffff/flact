@@ -1,0 +1,10 @@
+[package]
+name = "flact-engine"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Full GLM-5.3-Flash (Glm5Next) inference engine: mHC Sinkhorn-20 + KDA w/ WY rollback + NoPE Sparse MLA + .flact2 Coding-Tier MoE"
+
+[dependencies]
+flact-core = { path = "../flact-core" }
+flact-compile = { path = "../flact-compile" }

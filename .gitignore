@@ -1,0 +1,35 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# macOS / Editor / OS files
+.DS_Store
+._*
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Compiled model artifacts, weights, and local runtime profiles
+*.flact
+*.flact1
+*.flact2
+*.flact4
+*.flact_bb
+*.fqe
+*.fqbb
+*.flctep
+*.gguf
+*.safetensors
+*.part
+*.done
+*.tmp
+device_profile.json
+*hotmap*.json

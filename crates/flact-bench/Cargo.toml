@@ -1,0 +1,9 @@
+[package]
+name = "flact-bench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Hardware micro-benchmarks for FLACT progressive 2+1-bit and Q4 SwiGLU kernels (Rust AVX-VNNI + CUDA)"
+
+[dependencies]
+flact-core = { path = "../flact-core" }

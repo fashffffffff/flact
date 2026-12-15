@@ -1,0 +1,6 @@
+[package]
+name = "flact-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = ".flact2 progressive 2+1-bit and Q4 codecs, Fast Walsh-Hadamard Transform, safetensors loader, and AVX2/AVX-VNNI MoE kernels"

@@ -1,0 +1,9 @@
+[package]
+name = "flact-compile"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Multi-threaded .flact2 / .flact_bb compiler (FP8 safetensors -> WHT + progressive 2+1-bit and Q4 experts)"
+
+[dependencies]
+flact-core = { path = "../flact-core" }

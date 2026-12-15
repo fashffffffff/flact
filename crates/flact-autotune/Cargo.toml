@@ -1,0 +1,8 @@
+[package]
+name = "flact-autotune"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-config 1-second hardware calibrator for .flact2 Progressive 2+1b MoE inference"
+
+[dependencies]

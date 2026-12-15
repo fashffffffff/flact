@@ -1,0 +1,10 @@
+[package]
+name = "flact-qwen4"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-LUT CUDA Graph + AVX-VNNI cold-RAM runtime and GGUF compiler for Qwen4-35B-A3B (qwen4exp)"
+
+[dependencies]
+flact-core = { path = "../flact-core" }
+flact-engine = { path = "../flact-engine" }

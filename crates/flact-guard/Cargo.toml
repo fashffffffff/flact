@@ -1,0 +1,6 @@
+[package]
+name = "flact-guard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Thermal and power safety watchdog for flact workloads on constrained laptops"

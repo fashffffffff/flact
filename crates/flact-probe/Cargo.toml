@@ -1,0 +1,6 @@
+[package]
+name = "flact-probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Zero-dependency Rust + CUDA spectral and compression probe for GLM-5.3-Flash MoE weights"
