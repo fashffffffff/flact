@@ -1,6 +1,6 @@
-# FLACT Architecture — Universal Zero-LUT 3-Tier MoE Engine for `GLM-5.3-Flash` (320B)
+# FLACT Architecture: Universal Zero-LUT 3-Tier MoE Engine
 
-**Goal:** Run frontier sparse MoE models (`zai-org/GLM-5.3-Flash`: **320B total / 18B active**, 45 layers + Layer 45 native MTP, 288 routed experts Top-8 + 1 shared expert, 4-stream `mHC Sinkhorn-20`, `34 × KDA` linear attention + `11 × NoPE Sparse MLA`) on an existing consumer laptop (**8 GB VRAM + 32 GB DDR5 RAM + NVMe SSD**) at **20–30+ tok/s** with zero per-device manual tuning.
+**Design Target:** Run sparse frontier MoE models (`Qwen4-35B-A3B` at 100+ tok/s in 128K context, and `zai-org/GLM-5.3-Flash` 320B total / 18B active across 45 layers + Layer 45 native MTP, 288 routed experts Top-8 + 1 shared expert, 4-stream `mHC Sinkhorn-20`, `34 x KDA` linear attention + `11 x NoPE Sparse MLA`) on an existing consumer laptop (**8 GB VRAM + 32 GB DDR5 RAM + NVMe SSD**) with zero per-device manual tuning. See [README.md](README.md) for current end-to-end measured throughput and hardware limits.
 
 ## Verified Hardware Envelope (MSI Cyborg 15 A13VF)
 - **CPU:** Intel Core i7-13620H (6P + 4E = 10C/16T, `AVX2` + `FMA` + VEX `AVX-VNNI`, no AVX-512) — measured **`66.5–71.0 GB/s`** raw DDR5-5200 read.
