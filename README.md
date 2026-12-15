@@ -3,22 +3,59 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/fashffffffff/flact/releases/tag/v0.1.0"><img src="https://img.shields.io/badge/Release-v0.1.0%20binaries-f04a1d?style=flat-square" alt="Release v0.1.0"/></a>
+  <a href="https://github.com/fashffffffff/flact/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/fashffffffff/flact/ci.yml?branch=main&style=flat-square&label=CI&color=111315" alt="CI status"/></a>
   <img src="https://img.shields.io/badge/Rust-std%20only%20(0%20crates)-111315?style=flat-square&logo=rust&logoColor=white" alt="Rust std only"/>
-  <img src="https://img.shields.io/badge/CUDA-SM%208.0%2B%20custom%20kernels-f04a1d?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA SM 8.0+"/>
-  <img src="https://img.shields.io/badge/CPU-x86__64%20AVX--VNNI-111315?style=flat-square" alt="AVX-VNNI"/>
-  <img src="https://img.shields.io/badge/LOC-92.7K%20Rust%20%2B%2028.6K%20CUDA-3a4046?style=flat-square" alt="LOC"/>
+  <img src="https://img.shields.io/badge/CUDA-SM%208.0%2B%20%2B%20AVX--VNNI-3a4046?style=flat-square&logo=nvidia&logoColor=white" alt="CUDA + AVX-VNNI"/>
   <img src="https://img.shields.io/badge/License-MIT-525860?style=flat-square" alt="MIT License"/>
 </p>
 
-**FLACT** is a from-scratch inference engine and weight compiler for sparse Mixture-of-Experts (MoE) language models built for 8 GB consumer GPUs. It runs **Qwen4-35B-A3B** at **106-117.5 tok/s** with a full **128K context window** (`2.6x-3.8x` faster than standard CPU-offload runtimes on the same laptop) and mounts **GLM-5.3-Flash (320B)** on **8 GB VRAM + 32 GB RAM + NVMe** with **0 B OS swap**.
+**FLACT** is a from-scratch inference engine and weight compiler for sparse Mixture-of-Experts (MoE) language models built for 8 GB consumer GPUs. It runs **Qwen4-35B-A3B** at **106-117.5 tok/s** across a full **128K context window** (`2.6x-3.8x` faster than standard CPU-offload runtimes on the same laptop) and mounts **GLM-5.3-Flash (320B)** on **8 GB VRAM + 32 GB RAM + NVMe** with **0 B OS swap**.
 
-Everything in the workspace compiles with Rust 2021 `std` alone (zero third-party crates in [`Cargo.lock`](Cargo.lock)), custom CUDA C++ kernels (`nvcc`, SM 8.0+), and hand-written x86_64 VEX `AVX-VNNI` (`vpdpbusd`) kernels with automatic scalar fallback: GGUF and Safetensors loaders, BPE tokenizers, quantization codecs, KV cache, CUDA Graph execution, native Multi-Token Prediction (MTP) speculative decoding, OpenAI HTTP/SSE server with `tools`/`tool_calls` and `reasoning_content`, and a Linux thermal watchdog.
+Everything in the workspace compiles with Rust 2021 `std` alone (zero third-party crates in [`Cargo.lock`](Cargo.lock)), raw CUDA C++ kernels (SM 8.0+), and hand-written x86_64 VEX `AVX-VNNI` (`vpdpbusd`) kernels with scalar fallback: GGUF and Safetensors loaders, BPE tokenizers, quantization codecs, KV cache, CUDA Graphs, native Multi-Token Prediction (MTP) speculative decoding, an OpenAI HTTP/SSE server (`tools`/`tool_calls`, `reasoning_content`, prefix cache), and a Linux thermal watchdog.
+
+---
+
+## Choose Your Edition & Download
+
+Different model sizes hit different hardware walls. FLACT splits into separate editions so you install only what fits your model, without dragging 320B NVMe streaming into a 35B daily driver or Qwen4 specifics into a 320B runtime.
+
+<p align="center">
+  <img src="docs/editions.svg" alt="Choose your FLACT edition: flact-qwen4, flact-3tier, or flact-core + flact-guard" width="100%"/>
+</p>
+
+| Edition | Target Models & Hardware | Included Binaries | Guide |
+|---|---|---|---|
+| **`qwen4`** *(recommended)* | 30B-40B MoE fitting in `VRAM + RAM` (`Qwen4-35B-A3B`, `Heretic-v3`, 128K ctx, zero NVMe streaming) | `flact-qwen4`, `flact-qwen4-compile`, `flact-qwen4-bench`, `flact-guard` | [docs/QWEN4.md](docs/QWEN4.md) |
+| **`3tier`** | 100B-320B+ MoE larger than RAM (`GLM-5.3-Flash` 320B over `VRAM \|\| DDR5 \|\| NVMe O_DIRECT`, `0 B` swap) | `flact-run`, `flact-compile`, `flact-pack-sign1`, `flact-guard`, `stream_compile_glm53.py` | [docs/GLM53_3TIER.md](docs/GLM53_3TIER.md) |
+| **`guard`** | Any Linux ML setup needing CPU/GPU/NVMe thermal protection (no CUDA toolkit required) | `flact-guard` (`440 KB`) | [docs/EXTENDING.md](docs/EXTENDING.md) |
+| **`full`** | All editions combined | All binaries + scripts above | [ARCHITECTURE.md](ARCHITECTURE.md) |
+
+### One-Line Install (Auto GPU SM Detection)
+
+The installer detects your GPU compute capability (`sm_80`, `sm_86`, `sm_89`, `sm_90`, `sm_120`), downloads the SHA256-verified prebuilt tarball from [Releases `v0.1.0`](https://github.com/fashffffffff/flact/releases/tag/v0.1.0) when your Linux system matches (`sm_89`, CUDA 13, glibc 2.44+), or compiles **only your selected edition** from source for your exact GPU and CUDA toolkit:
+
+```bash
+# Daily driver: Qwen4-35B-A3B / Heretic-v3 (128K, OpenAI server)
+curl -fsSL https://raw.githubusercontent.com/fashffffffff/flact/main/scripts/install.sh | bash -s -- --edition qwen4
+
+# 320B 3-tier NVMe runtime: GLM-5.3-Flash (0 B swap)
+curl -fsSL https://raw.githubusercontent.com/fashffffffff/flact/main/scripts/install.sh | bash -s -- --edition 3tier
+
+# Standalone Linux thermal watchdog only (no CUDA)
+curl -fsSL https://raw.githubusercontent.com/fashffffffff/flact/main/scripts/install.sh | bash -s -- --edition guard
+
+# Preview what the installer will do on your machine first
+curl -fsSL https://raw.githubusercontent.com/fashffffffff/flact/main/scripts/install.sh | bash -s -- --edition qwen4 --dry-run
+```
+
+Prefer manual archives? Download prebuilt tarballs and `SHA256SUMS.txt` directly from the **[v0.1.0 GitHub Release](https://github.com/fashffffffff/flact/releases/tag/v0.1.0)**, or build a single edition from a local clone with `make qwen4`, `make 3tier`, `make guard`, or `make full`.
 
 ---
 
 ## Why This Breaks the Usual 8 GB Ceiling
 
-A 35B MoE model with 3B active parameters in 4-bit quantization reads roughly `1.5-1.6 GB` of weights per generated token. On an 8 GB laptop GPU, standard CPU-offload runtimes push routed experts into host DDR5-5200 (`55.5 GB/s` sustained), which hard-caps decode at roughly `30-42 tok/s` once a 128K context window is allocated.
+A 35B MoE model with 3B active parameters in 4-bit quantization reads roughly `1.5-1.6 GB` of weights per generated token. On an 8 GB laptop GPU, standard CPU-offload runtimes push routed experts into host DDR5-5200 (`55.5 GB/s` sustained), hard-capping decode at roughly `30-42 tok/s` once a 128K context window is allocated.
 
 FLACT crosses `117 tok/s` on that exact same 45W laptop by combining four mechanisms:
 
@@ -70,18 +107,18 @@ All 35B weights fit inside 8 GB VRAM + 32 GB RAM (`17 GB` compiled `.fqbb` + `.f
   <img src="docs/architecture.webp" alt="FLACT 3-Tier Zero-PCIe-Weight-Transfer Architecture" width="100%"/>
 </p>
 
-Deep format specifications, kernel timings (`mHC Sinkhorn-20`, `WY KDA`, `Absorbed MLA`), and quantization cosine tables are documented in [ARCHITECTURE.md](ARCHITECTURE.md).
+Deep format specifications, kernel timings (`mHC Sinkhorn-20`, `WY KDA`, `Absorbed MLA`), and quantization cosine tables live in [ARCHITECTURE.md](ARCHITECTURE.md). Porting instructions for new MoE families live in [docs/EXTENDING.md](docs/EXTENDING.md).
 
 ### Workspace Map (`0` external crates)
 
-| Crate | Lines | Scope |
-|---|---:|---|
+| Crate | Language | Scope |
+|---|---|---|
 | [`crates/flact-core`](crates/flact-core) | Rust | `.flact2` (`FLCT0002`) zero-copy container, Zero-LUT Progressive `2+1 bit` (`Q2`/`Q3`) and `Q4` Lloyd-Max codecs, normalized RWHT, multi-shard Safetensors FP8 loader |
-| [`crates/flact-qwen4`](crates/flact-qwen4) | ~24K Rust + 14.7K CUDA | End-to-end `Qwen4-35B-A3B` (`qwen4exp`) GGUF compiler (`.fqbb`/`.fqe`), CUDA Graph + cuBLAS prefill + AVX-VNNI cold-RAM runtime, L1 Engram PLE, L40 native MTP, `K8V4`/`Q8`/`Q4`/`BF16` KV cache up to 128K, interactive CLI + OpenAI HTTP/SSE server (`--serve` with `tools`/`tool_calls`, `reasoning_content`, `reasoning_effort`, prefix cache) |
+| [`crates/flact-qwen4`](crates/flact-qwen4) | ~24K Rust + 14.7K CUDA | End-to-end `Qwen4-35B-A3B` (`qwen4exp`) GGUF compiler (`.fqbb`/`.fqe`), CUDA Graph + cuBLAS prefill + AVX-VNNI cold-RAM runtime, L1 Engram PLE, L40 native MTP, `K8V4`/`Q8`/`Q4`/`BF16` KV cache up to 128K, interactive CLI + OpenAI HTTP/SSE server (`--serve`) |
 | [`crates/flact-compile`](crates/flact-compile) + [`crates/flact-engine`](crates/flact-engine) | ~55K Rust + 13.9K CUDA | Streaming compiler and 3-tier runtime (`VRAM \|\| DDR5 \|\| NVMe O_DIRECT`) for `GLM-5.3-Flash` 320B (`Glm5Next`): 4-stream `mHC Sinkhorn-20`, `WY` KDA, NoPE Sparse MLA, L45 MTP, `flact-run` CLI |
-| [`crates/flact-guard`](crates/flact-guard) | Rust | Linux thermal and power safety watchdog (`coretemp`, `nvme`, `nvidia-smi` -> warn / `SIGSTOP` / `SIGCONT` / stop) |
+| [`crates/flact-guard`](crates/flact-guard) | Rust | Standalone Linux thermal and power watchdog (`coretemp`, `nvme`, `nvidia-smi` -> warn / `SIGSTOP` / `SIGCONT` / stop) |
 | [`crates/flact-autotune`](crates/flact-autotune), [`flact-bench`](crates/flact-bench), [`flact-probe`](crates/flact-probe) | Rust | Hardware bandwidth calibrator, VEX `AVX-VNNI` + CUDA SM 8.9 microbenchmarks, quantization geometry probes (excluded from default Cargo workspace members) |
-| [`scripts/`](scripts) | 2.1K Python | Streaming 62-shard compiler (`stream_compile_glm53.py`, max 3 shards on disk at once, bandwidth cap, `--resume`, `--dry-run`) and benchmark suites |
+| [`scripts/`](scripts) | Bash + Python | Edition installer (`install.sh`), 62-shard streaming compiler (`stream_compile_glm53.py`), benchmark suites |
 
 Total verified codebase: **92,731 lines of Rust**, **28,628 lines of CUDA C++**, **2,072 lines of Python**, **0 third-party Rust dependencies**.
 
@@ -100,76 +137,34 @@ Keeping the tradeoffs explicit:
 
 ---
 
-## Quickstart
+## Building from Source
 
 ### Requirements
 
-- **OS:** Linux x86_64 for full CUDA + `O_DIRECT` + `AVX-VNNI` acceleration (macOS compiles core and host CPU targets; Windows is unsupported).
-- **Toolchain:** Rust `1.80+` (2021 edition), NVIDIA CUDA Toolkit (`nvcc`, `cudart`, `cublas`, SM 8.0+ / RTX 30xx, 40xx, 50xx). Set `CUDA_HOME` if outside `/usr/local/cuda` or `/opt/cuda`, and `FLACT_CUDA_ARCH` (for example `sm_86` or `sm_89`, default `sm_89`).
+- **OS:** Linux x86_64 for full CUDA + `O_DIRECT` + `AVX-VNNI` acceleration (macOS builds core and host CPU targets; Windows is unsupported).
+- **Toolchain:** Rust `1.80+` (2021 edition), NVIDIA CUDA Toolkit (`nvcc`, `cudart`, `cublas`, SM 8.0+ / RTX 30xx, 40xx, 50xx). Set `CUDA_HOME` if outside `/usr/local/cuda` or `/opt/cuda`, and `FLACT_CUDA_ARCH` (for example `sm_86`, `sm_89`, `sm_90`, `sm_120`; default `sm_89`).
 - **Optional:** Python `3.10+` for `scripts/stream_compile_glm53.py` (`urllib3` only needed for live downloads).
 
-### 1. Build & Test
+### Build & Test Commands
 
 ```bash
-# Build default members: flact-core, flact-compile, flact-engine, flact-qwen4, flact-guard
-FLACT_CUDA_ARCH=sm_89 cargo build --release
+git clone https://github.com/fashffffffff/flact.git
+cd flact
 
-# Run default workspace test suite with warnings treated as errors
+# Build only the edition you want (override GPU arch if needed):
+FLACT_CUDA_ARCH=sm_89 make qwen4      # Qwen4-35B RAM+VRAM runtime + compiler + guard
+FLACT_CUDA_ARCH=sm_89 make 3tier      # GLM-5.3 320B 3-tier NVMe runtime + compiler + guard
+make guard                            # Standalone Linux thermal watchdog (no CUDA)
+FLACT_CUDA_ARCH=sm_89 make full       # All default workspace editions
+
+# Run verified release test suite with warnings treated as errors
 RUSTFLAGS="-D warnings" FLACT_CUDA_ARCH=sm_89 cargo test --release
 ```
 
-*(Verified clean: `110/110` tests pass on macOS host, `111/111` tests pass on Linux CUDA SM 8.9 + AVX-VNNI with zero compiler warnings.)*
-
-### 2. Compile & Serve Qwen4-35B-A3B (`128K`, OpenAI API)
-
-Compile split GGUF v3 shards into `.fqbb` (backbone) + `.fqe` (experts):
-
-```bash
-./target/release/flact-qwen4-compile \
-  --gguf1 /path/to/Qwen4-35B-A3B-00001-of-00002.gguf \
-  --gguf2 /path/to/Qwen4-35B-A3B-00002-of-00002.gguf \
-  --out-dir ./qwen4-compiled --n-q4 48 --threads 8
-```
-
-Run interactive CLI chat or launch the OpenAI-compatible HTTP/SSE server (`tools`/`tool_calls`, `reasoning_content`, `reasoning_effort`, prefix caching):
-
-```bash
-./target/release/flact-qwen4 \
-  --data-dir ./qwen4-compiled \
-  --gguf /path/to/Qwen4-35B-A3B-00001-of-00002.gguf \
-  --max-ctx 131072 --kv k8v4 --keep-k 512 --max-tokens 16384 \
-  --serve 127.0.0.1:18085
-```
-
-### 3. Stream-Compile & Run GLM-5.3-Flash (320B)
-
-Stream-download and compile the 62 FP8 Safetensors shards (holds at most 3 raw shards at once, drops the vision tower, `~88 GB` compiled output):
-
-```bash
-# Dry-run schedule and disk estimate (no download)
-python3 scripts/stream_compile_glm53.py \
-  --model-dir ./glm53-raw --out-dir ./glm53-compiled --dry-run
-
-# Stream download and compile
-python3 scripts/stream_compile_glm53.py \
-  --model-dir ./glm53-raw --out-dir ./glm53-compiled --target-gb 88 --resume
-
-# Optional: pack 1-bit .flact1 sidecar files for faster cold SSD tail reads
-./target/release/flact-pack-sign1 --compiled-dir ./glm53-compiled
-```
-
-Inspect compiled units and start interactive chat:
-
-```bash
-./target/release/flact-run --compiled-dir ./glm53-compiled --status
-
-./target/release/flact-run \
-  --compiled-dir ./glm53-compiled \
-  --model-dir ./glm53-raw \
-  --chat
-```
-
-Pass `--exact` to `flact-run` for strict `Pure-Q2` Top-8 execution without hybrid cold-tail approximation.
+Next steps after building:
+- **Qwen4-35B-A3B / Heretic-v3 setup & OpenAI API:** [docs/QWEN4.md](docs/QWEN4.md)
+- **GLM-5.3-Flash 320B streaming compile & run:** [docs/GLM53_3TIER.md](docs/GLM53_3TIER.md)
+- **Porting new MoE models on top of `flact-core`:** [docs/EXTENDING.md](docs/EXTENDING.md)
 
 ---
 

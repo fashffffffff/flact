@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 440" width="1200" height="440" role="img" aria-label="FLACT Editions: pick the build for your model size and memory tier">
+  <defs>
+    <pattern id="dotgridEd" width="12" height="12" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="0.8" fill="#111315" fill-opacity="0.08"/>
+    </pattern>
+  </defs>
+
+  <!-- Raw aluminum-grey stock -->
+  <rect width="1200" height="440" fill="#e4e7ea"/>
+  <rect width="1200" height="440" fill="url(#dotgridEd)"/>
+
+  <!-- Top heavy print rule -->
+  <rect x="36" y="24" width="1128" height="4" fill="#111315"/>
+
+  <!-- Header -->
+  <text x="36" y="68" fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="31" font-weight="900" letter-spacing="-0.8">CHOOSE YOUR FLACT EDITION</text>
+  <text x="36" y="92" fill="#3a4046" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="14" font-weight="500">Each runtime targets a specific memory wall. Install only what matches your model size.</text>
+
+  <!-- Tilted white factory sticker -->
+  <g transform="translate(954, 32) rotate(-3.5)">
+    <rect x="5" y="5" width="206" height="54" fill="#111315"/>
+    <rect x="0" y="0" width="206" height="54" fill="#ffffff" stroke="#111315" stroke-width="2"/>
+    <text x="103" y="25" fill="#f04a1d" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="15.5" font-weight="900" text-anchor="middle">ONE INSTALLER</text>
+    <text x="103" y="43" fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" text-anchor="middle">AUTO GPU SM + BINARY / SOURCE</text>
+  </g>
+
+  <line x1="36" y1="108" x2="1164" y2="108" stroke="#111315" stroke-width="1.5"/>
+
+  <!-- Column separators (3 Swiss newspaper columns, NO rounded boxes) -->
+  <line x1="412" y1="120" x2="412" y2="412" stroke="#111315" stroke-width="1.5"/>
+  <line x1="788" y1="120" x2="788" y2="412" stroke="#111315" stroke-width="1.5"/>
+
+  <!-- ================= COLUMN 1: QWEN4 EDITION (HIGHLIGHTED DAILY DRIVER) ================= -->
+  <!-- Top signal orange accent stripe -->
+  <rect x="36" y="120" width="352" height="6" fill="#f04a1d"/>
+  <text x="36" y="154" fill="#f04a1d" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="900" letter-spacing="0.6">DAILY DRIVER / RAM + VRAM</text>
+  <text x="36" y="186" fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="26" font-weight="900" letter-spacing="-0.5">flact-qwen4</text>
+  <text x="36" y="208" fill="#3a4046" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">For 30B-40B MoE models that fit in RAM + VRAM</text>
+
+  <!-- Big stat with orange slash marker -->
+  <polygon points="36,235 264,228 266,262 36,268" fill="#f04a1d"/>
+  <text x="46" y="256" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="22" font-weight="900">117.5 tok/s  /  128K</text>
+
+  <!-- Bullet specs -->
+  <g fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">
+    <text x="36" y="290">Models: Qwen4-35B-A3B, Heretic-v3 (GGUF)</text>
+    <text x="36" y="311">Engine: CUDA Graphs, K8V4 KV, AVX-VNNI, MTP</text>
+    <text x="36" y="332">API: OpenAI HTTP/SSE, tools, reasoning, cache</text>
+    <text x="36" y="353" fill="#525860">Zero NVMe streaming overhead included</text>
+  </g>
+
+  <!-- Command strip -->
+  <rect x="36" y="372" width="352" height="36" fill="#111315"/>
+  <text x="50" y="395" fill="#f4f6f8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700">--edition qwen4</text>
+  <text x="374" y="395" fill="#f04a1d" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="900" text-anchor="end">RECOMMENDED</text>
+
+  <!-- ================= COLUMN 2: 3-TIER NVME EDITION ================= -->
+  <rect x="436" y="120" width="328" height="6" fill="#111315"/>
+  <text x="436" y="154" fill="#3a4046" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="900" letter-spacing="0.6">EXTREME SCALE / VRAM + RAM + NVME</text>
+  <text x="436" y="186" fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="26" font-weight="900" letter-spacing="-0.5">flact-3tier</text>
+  <text x="436" y="208" fill="#3a4046" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">For 100B-320B MoE models larger than RAM</text>
+
+  <rect x="436" y="236" width="234" height="28" fill="#111315"/>
+  <text x="446" y="256" fill="#ffffff" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="19" font-weight="900">320B  /  0 B SWAP</text>
+
+  <g fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">
+    <text x="436" y="290">Models: GLM-5.3-Flash (62 FP8 shards)</text>
+    <text x="436" y="311">Engine: Async O_DIRECT NVMe + Prog 2+1b</text>
+    <text x="436" y="332">Modes: 11.8 tok/s hybrid or 2.9 tok/s --exact</text>
+    <text x="436" y="353" fill="#525860">Includes streaming 3-shard disk compiler</text>
+  </g>
+
+  <rect x="436" y="372" width="328" height="36" fill="#111315"/>
+  <text x="450" y="395" fill="#f4f6f8" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700">--edition 3tier</text>
+  <text x="750" y="395" fill="#9ca3af" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" text-anchor="end">320B R&amp;D</text>
+
+  <!-- ================= COLUMN 3: CORE SDK + GUARD ================= -->
+  <rect x="812" y="120" width="352" height="6" fill="#525860"/>
+  <text x="812" y="154" fill="#525860" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="900" letter-spacing="0.6">BUILDING BLOCKS / ANY HARDWARE</text>
+  <text x="812" y="186" fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="26" font-weight="900" letter-spacing="-0.5">flact-core + guard</text>
+  <text x="812" y="208" fill="#3a4046" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">Codec library + standalone thermal watchdog</text>
+
+  <rect x="812" y="236" width="222" height="28" fill="#ffffff" stroke="#111315" stroke-width="2"/>
+  <text x="822" y="256" fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="18.5" font-weight="900">0 CRATES  /  440 KB</text>
+
+  <g fill="#111315" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="13" font-weight="600">
+    <text x="812" y="290">Core: Zero-LUT Q2/Q3/Q4, RWHT, .flact2</text>
+    <text x="812" y="311">Guard: Linux CPU/GPU/NVMe thermal limiter</text>
+    <text x="812" y="332">No CUDA needed for flact-guard or flact-core</text>
+    <text x="812" y="353" fill="#525860">Base for porting new MoE model families</text>
+  </g>
+
+  <rect x="812" y="372" width="352" height="36" fill="#ffffff" stroke="#111315" stroke-width="2"/>
+  <text x="826" y="395" fill="#111315" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13" font-weight="700">--edition guard</text>
+  <text x="1150" y="395" fill="#525860" font-family="'Helvetica Neue', Helvetica, Arial, sans-serif" font-size="11.5" font-weight="800" text-anchor="end">NO CUDA</text>
+</svg>

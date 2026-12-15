@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+  RUSTFLAGS: "-D warnings"
+
+jobs:
+  test:
+    name: Build & Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+      - name: Verify zero external crates in Cargo.lock
+        run: |
+          python3 - <<'PY'
+          import tomllib
+          lock = tomllib.load(open("Cargo.lock", "rb"))
+          pkgs = [p["name"] for p in lock.get("package", [])]
+          external = [p for p in pkgs if not p.startswith("flact-")]
+          assert not external, f"Unexpected external crates in Cargo.lock: {external}"
+          print(f"Verified 0 external crates ({len(pkgs)} workspace crates)")
+          PY
+      - name: Validate scripts
+        run: |
+          bash -n scripts/install.sh
+          python3 -m py_compile scripts/stream_compile_glm53.py scripts/bench_qwen4_suite.py scripts/bench_glm53_suite.py
+      - name: Build & test default workspace editions (release)
+        run: cargo test --release
