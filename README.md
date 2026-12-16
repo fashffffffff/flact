@@ -175,6 +175,10 @@ Next steps after building:
 - Dynamic online hot-expert VRAM slab promotion to lift cold-prompt VRAM hit rates above `80%`.
 - Mixed-precision quality upgrades exploiting the remaining `~15 GB` of free host RAM on 35B models.
 
+## Compute Grants & Collaborations
+
+FLACT is built and verified on a single 45W RTX 4060 Laptop 8 GB GPU. If your team offers open-source GPU compute grants (A100, H100, RTX 4090/5090 hours) for multi-architecture CUDA kernel tuning (`sm_80` / `sm_90` / `sm_120`), formal perplexity and LiveCodeBench runs, and prebuilt release verification, or wants to discuss AI inference engineering collaborations, open a thread in [GitHub Discussions](https://github.com/fashffffffff/flact/discussions).
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
