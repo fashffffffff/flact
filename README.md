@@ -133,7 +133,7 @@ Keeping the tradeoffs explicit:
   2. Long `64K-128K` contexts consume `~2.2 GiB` of VRAM for MLA latent KV and indexer caches, evicting `~350` of the `498` `VramQ2` experts back to RAM/NVMe (`~6-9 tok/s`).
   3. 1-bit cold-tail approximation (`Sign1`) reaches `10.4-13.4 tok/s`, while strict `--exact` (`Pure-Q2` Top-8) drops to `2.9 tok/s`.
 - **Architecture scope:** `flact-core` codecs and `.flact2` containers are model-agnostic (`hidden % 128 == 0`), while the full forward graphs (`qwen4exp` and `Glm5Next`) are written per model family.
-- **CPU SIMD:** x86_64 CPUs without `AVX-VNNI` automatically fall back to scalar cold-RAM execution (an intermediate AVX2-only kernel is not yet implemented).
+- **CPU SIMD:** Qwen4 cold experts use AVX-VNNI when available, then AVX2 + FMA on x86_64, with a portable scalar fallback. The GLM cold expert kernels still fall back to scalar without AVX-VNNI.
 
 ---
 

@@ -1,4 +1,4 @@
-//! High-Speed VEX AVX-VNNI (`{vex} vpdpbusd`) + Portable Scalar Cold-RAM MoE Engine
+//! High-Speed VEX AVX-VNNI (`{vex} vpdpbusd`) + AVX2/FMA + Portable Scalar Cold-RAM MoE Engine
 //! specifically sized for `Qwen4-35B-A3B` (`H = 2048, I = 512, E = 256, Top-8`).
 //!
 //! Designed for `~1` cold RAM expert/layer (`<= 25 µs/expert` on 14T DDR5-5200):
@@ -831,13 +831,22 @@ unsafe fn stage3_reduce_unpermute_q4_avx2(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
+#[target_feature(enable = "avx2,fma")]
 #[inline]
-unsafe fn dpbusd_vex(
+unsafe fn dot_accumulate<const VNNI: bool>(
     mut acc: std::arch::x86_64::__m256i,
     a_u8: std::arch::x86_64::__m256i,
     b_i8: std::arch::x86_64::__m256i,
 ) -> std::arch::x86_64::__m256i {
+    if !VNNI {
+        use std::arch::x86_64::*;
+        // Only for the biased Q2/Q3/Q4 LUTs (maxima 26/36/54). Even two
+        // products with -128 have magnitude <= 13824, so maddubs is exact.
+        let pairs = _mm256_maddubs_epi16(a_u8, b_i8);
+        let quads = _mm256_madd_epi16(pairs, _mm256_set1_epi16(1));
+        return _mm256_add_epi32(acc, quads);
+    }
+    // VNNI=true is only selected after has_avx_vnni() succeeds.
     // Force VEX-encoded AVX-VNNI (`c4 ...`) so generic x86-64 builds NEVER emit EVEX AVX-512VNNI (`62 ...`)
     // on Raptor Lake `i7-13620H` (which lacks AVX-512!).
     core::arch::asm!(
@@ -851,7 +860,7 @@ unsafe fn dpbusd_vex(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
+#[target_feature(enable = "avx2,fma")]
 #[inline]
 unsafe fn hsum32(v: std::arch::x86_64::__m256i) -> i32 {
     use std::arch::x86_64::*;
@@ -903,8 +912,8 @@ unsafe fn prefetch_range_128(ptr: *const u8, bytes: usize) {
 /// Eliminates inner-loop token branches, reduces shift count by 3x (`lut` + `lut_even`), and uses
 /// multiple independent VNNI accumulators for `NT = 1..=2` to hide 5-cycle `vpdpbusd` latency!
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
-unsafe fn dot_p23_vnni_nt<const Q3: bool, const NT: usize>(
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_p23_simd_nt<const VNNI: bool, const Q3: bool, const NT: usize>(
     b_ptr: *const u8,
     l_ptr: *const u8,
     sc: f32,
@@ -998,28 +1007,28 @@ unsafe fn dot_p23_vnni_nt<const Q3: bool, const NT: usize>(
         let xbase = off * 4;
         if NT == 1 {
             // 4 independent VNNI chains completely break 5-cycle vpdpbusd latency!
-            a0 = dpbusd_vex(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
-            a1 = dpbusd_vex(a1, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
-            a2 = dpbusd_vex(a2, w2, _mm256_load_si256(xp0.add(xbase + 64) as *const __m256i));
-            a3 = dpbusd_vex(a3, w3, _mm256_load_si256(xp0.add(xbase + 96) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
+            a2 = dot_accumulate::<VNNI>(a2, w2, _mm256_load_si256(xp0.add(xbase + 64) as *const __m256i));
+            a3 = dot_accumulate::<VNNI>(a3, w3, _mm256_load_si256(xp0.add(xbase + 96) as *const __m256i));
         } else if NT == 2 {
             // 2 accumulators per token (a0+a2 for tok0, a1+a3 for tok1)!
-            a0 = dpbusd_vex(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
-            a1 = dpbusd_vex(a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
-            a2 = dpbusd_vex(a2, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
-            a3 = dpbusd_vex(a3, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
-            a0 = dpbusd_vex(a0, w2, _mm256_load_si256(xp0.add(xbase + 64) as *const __m256i));
-            a1 = dpbusd_vex(a1, w2, _mm256_load_si256(xp1.add(xbase + 64) as *const __m256i));
-            a2 = dpbusd_vex(a2, w3, _mm256_load_si256(xp0.add(xbase + 96) as *const __m256i));
-            a3 = dpbusd_vex(a3, w3, _mm256_load_si256(xp1.add(xbase + 96) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
+            a2 = dot_accumulate::<VNNI>(a2, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
+            a3 = dot_accumulate::<VNNI>(a3, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w2, _mm256_load_si256(xp0.add(xbase + 64) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w2, _mm256_load_si256(xp1.add(xbase + 64) as *const __m256i));
+            a2 = dot_accumulate::<VNNI>(a2, w3, _mm256_load_si256(xp0.add(xbase + 96) as *const __m256i));
+            a3 = dot_accumulate::<VNNI>(a3, w3, _mm256_load_si256(xp1.add(xbase + 96) as *const __m256i));
         } else {
             macro_rules! mac_plane {
                 ($w:expr, $xoff:expr) => {
-                    a0 = dpbusd_vex(a0, $w, _mm256_load_si256(xp0.add($xoff) as *const __m256i));
-                    a1 = dpbusd_vex(a1, $w, _mm256_load_si256(xp1.add($xoff) as *const __m256i));
-                    a2 = dpbusd_vex(a2, $w, _mm256_load_si256(xp2.add($xoff) as *const __m256i));
+                    a0 = dot_accumulate::<VNNI>(a0, $w, _mm256_load_si256(xp0.add($xoff) as *const __m256i));
+                    a1 = dot_accumulate::<VNNI>(a1, $w, _mm256_load_si256(xp1.add($xoff) as *const __m256i));
+                    a2 = dot_accumulate::<VNNI>(a2, $w, _mm256_load_si256(xp2.add($xoff) as *const __m256i));
                     if NT >= 4 {
-                        a3 = dpbusd_vex(a3, $w, _mm256_load_si256(xp3.add($xoff) as *const __m256i));
+                        a3 = dot_accumulate::<VNNI>(a3, $w, _mm256_load_si256(xp3.add($xoff) as *const __m256i));
                     }
                 };
             }
@@ -1057,9 +1066,9 @@ unsafe fn dot_p23_vnni_nt<const Q3: bool, const NT: usize>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
+#[target_feature(enable = "avx2,fma")]
 #[inline]
-unsafe fn dot_p23_vnni_masked<const Q3: bool>(
+unsafe fn dot_p23_simd_masked<const VNNI: bool, const Q3: bool>(
     b_ptr: *const u8,
     l_ptr: *const u8,
     sc: f32,
@@ -1067,10 +1076,10 @@ unsafe fn dot_p23_vnni_masked<const Q3: bool>(
     toks: &[usize],
 ) -> [f32; Q4_MAX_BATCH] {
     match toks.len() {
-        1 => dot_p23_vnni_nt::<Q3, 1>(b_ptr, l_ptr, sc, xq, toks),
-        2 => dot_p23_vnni_nt::<Q3, 2>(b_ptr, l_ptr, sc, xq, toks),
-        3 => dot_p23_vnni_nt::<Q3, 3>(b_ptr, l_ptr, sc, xq, toks),
-        _ => dot_p23_vnni_nt::<Q3, 4>(b_ptr, l_ptr, sc, xq, toks),
+        1 => dot_p23_simd_nt::<VNNI, Q3, 1>(b_ptr, l_ptr, sc, xq, toks),
+        2 => dot_p23_simd_nt::<VNNI, Q3, 2>(b_ptr, l_ptr, sc, xq, toks),
+        3 => dot_p23_simd_nt::<VNNI, Q3, 3>(b_ptr, l_ptr, sc, xq, toks),
+        _ => dot_p23_simd_nt::<VNNI, Q3, 4>(b_ptr, l_ptr, sc, xq, toks),
     }
 }
 
@@ -1078,8 +1087,8 @@ unsafe fn dot_p23_vnni_masked<const Q3: bool>(
 /// Shares `x_p23` loads in registers for `NT == 1`, keeps all 4 DDR5 streams (`gate_b2/l1`,
 /// `up_b2/l1`) moving in lockstep, and fits in `<= 15` YMM registers with zero stack spills!
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
-unsafe fn dot_pair_p23_vnni_nt<const Q3: bool, const NT: usize>(
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_pair_p23_simd_nt<const VNNI: bool, const Q3: bool, const NT: usize>(
     gb_ptr: *const u8,
     gl_ptr: *const u8,
     g_sc: f32,
@@ -1160,12 +1169,12 @@ unsafe fn dot_pair_p23_vnni_nt<const Q3: bool, const NT: usize>(
                                 _mm256_and_si256(r, mask1),
                             ),
                         );
-                        $acc0 = dpbusd_vex($acc0, w0, x0);
+                        $acc0 = dot_accumulate::<VNNI>($acc0, w0, x0);
                         let w1 = _mm256_shuffle_epi8(
                             lut_alt,
                             _mm256_or_si256(_mm256_and_si256(b, maskc), _mm256_and_si256(r, mask2)),
                         );
-                        $acc1 = dpbusd_vex($acc1, w1, x1);
+                        $acc1 = dot_accumulate::<VNNI>($acc1, w1, x1);
                         let b_hi = _mm256_srli_epi16(b, 4);
                         let r_hi = _mm256_srli_epi16(r, 4);
                         let w2 = _mm256_shuffle_epi8(
@@ -1175,7 +1184,7 @@ unsafe fn dot_pair_p23_vnni_nt<const Q3: bool, const NT: usize>(
                                 _mm256_and_si256(r_hi, mask1),
                             ),
                         );
-                        $acc0 = dpbusd_vex($acc0, w2, x2);
+                        $acc0 = dot_accumulate::<VNNI>($acc0, w2, x2);
                         let w3 = _mm256_shuffle_epi8(
                             lut_alt,
                             _mm256_or_si256(
@@ -1183,17 +1192,17 @@ unsafe fn dot_pair_p23_vnni_nt<const Q3: bool, const NT: usize>(
                                 _mm256_and_si256(r_hi, mask2),
                             ),
                         );
-                        $acc1 = dpbusd_vex($acc1, w3, x3);
+                        $acc1 = dot_accumulate::<VNNI>($acc1, w3, x3);
                     } else {
                         let w0 = _mm256_shuffle_epi8(lut, _mm256_and_si256(b, mask3));
-                        $acc0 = dpbusd_vex($acc0, w0, x0);
+                        $acc0 = dot_accumulate::<VNNI>($acc0, w0, x0);
                         let w1 = _mm256_shuffle_epi8(lut_alt, _mm256_and_si256(b, maskc));
-                        $acc1 = dpbusd_vex($acc1, w1, x1);
+                        $acc1 = dot_accumulate::<VNNI>($acc1, w1, x1);
                         let b_hi = _mm256_srli_epi16(b, 4);
                         let w2 = _mm256_shuffle_epi8(lut, _mm256_and_si256(b_hi, mask3));
-                        $acc0 = dpbusd_vex($acc0, w2, x2);
+                        $acc0 = dot_accumulate::<VNNI>($acc0, w2, x2);
                         let w3 = _mm256_shuffle_epi8(lut_alt, _mm256_and_si256(b_hi, maskc));
-                        $acc1 = dpbusd_vex($acc1, w3, x3);
+                        $acc1 = dot_accumulate::<VNNI>($acc1, w3, x3);
                     }
                 }};
             }
@@ -1209,13 +1218,13 @@ unsafe fn dot_pair_p23_vnni_nt<const Q3: bool, const NT: usize>(
                 ($bp:expr, $lp:expr, $a0:expr, $a1:expr, $a2:expr, $a3:expr) => {{
                     macro_rules! mac_toks {
                         ($w:expr, $xo:expr) => {
-                            $a0 = dpbusd_vex($a0, $w, _mm256_load_si256(xp0.add($xo) as *const __m256i));
-                            $a1 = dpbusd_vex($a1, $w, _mm256_load_si256(xp1.add($xo) as *const __m256i));
+                            $a0 = dot_accumulate::<VNNI>($a0, $w, _mm256_load_si256(xp0.add($xo) as *const __m256i));
+                            $a1 = dot_accumulate::<VNNI>($a1, $w, _mm256_load_si256(xp1.add($xo) as *const __m256i));
                             if NT >= 3 {
-                                $a2 = dpbusd_vex($a2, $w, _mm256_load_si256(xp2.add($xo) as *const __m256i));
+                                $a2 = dot_accumulate::<VNNI>($a2, $w, _mm256_load_si256(xp2.add($xo) as *const __m256i));
                             }
                             if NT >= 4 {
-                                $a3 = dpbusd_vex($a3, $w, _mm256_load_si256(xp3.add($xo) as *const __m256i));
+                                $a3 = dot_accumulate::<VNNI>($a3, $w, _mm256_load_si256(xp3.add($xo) as *const __m256i));
                             }
                         };
                     }
@@ -1648,8 +1657,8 @@ unsafe fn axpy_p23_f32_two_nt1<const Q3: bool>(
 
 /// Const-specialized VEX AVX-VNNI dot product for `Q4` (`H = 2048`, 32 iterations).
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
-unsafe fn dot_q4_vnni_nt<const NT: usize>(
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_q4_simd_nt<const VNNI: bool, const NT: usize>(
     p: *const u8,
     sc: f32,
     xq: &Qwen4QuantInputBatch,
@@ -1686,25 +1695,25 @@ unsafe fn dot_q4_vnni_nt<const NT: usize>(
         let w1 = _mm256_shuffle_epi8(lut16, _mm256_and_si256(_mm256_srli_epi16(raw, 4), maskf));
         let xbase = off * 2;
         if NT == 1 {
-            a0 = dpbusd_vex(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
-            a1 = dpbusd_vex(a1, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
         } else if NT == 2 {
-            a0 = dpbusd_vex(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
-            a1 = dpbusd_vex(a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
-            a2 = dpbusd_vex(a2, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
-            a3 = dpbusd_vex(a3, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
+            a2 = dot_accumulate::<VNNI>(a2, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
+            a3 = dot_accumulate::<VNNI>(a3, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
         } else {
-            a0 = dpbusd_vex(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
-            a1 = dpbusd_vex(a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
-            a2 = dpbusd_vex(a2, w0, _mm256_load_si256(xp2.add(xbase) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
+            a2 = dot_accumulate::<VNNI>(a2, w0, _mm256_load_si256(xp2.add(xbase) as *const __m256i));
             if NT >= 4 {
-                a3 = dpbusd_vex(a3, w0, _mm256_load_si256(xp3.add(xbase) as *const __m256i));
+                a3 = dot_accumulate::<VNNI>(a3, w0, _mm256_load_si256(xp3.add(xbase) as *const __m256i));
             }
-            a0 = dpbusd_vex(a0, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
-            a1 = dpbusd_vex(a1, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
-            a2 = dpbusd_vex(a2, w1, _mm256_load_si256(xp2.add(xbase + 32) as *const __m256i));
+            a0 = dot_accumulate::<VNNI>(a0, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
+            a1 = dot_accumulate::<VNNI>(a1, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
+            a2 = dot_accumulate::<VNNI>(a2, w1, _mm256_load_si256(xp2.add(xbase + 32) as *const __m256i));
             if NT >= 4 {
-                a3 = dpbusd_vex(a3, w1, _mm256_load_si256(xp3.add(xbase + 32) as *const __m256i));
+                a3 = dot_accumulate::<VNNI>(a3, w1, _mm256_load_si256(xp3.add(xbase + 32) as *const __m256i));
             }
         }
         off += 32;
@@ -1732,26 +1741,26 @@ unsafe fn dot_q4_vnni_nt<const NT: usize>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
+#[target_feature(enable = "avx2,fma")]
 #[inline]
-unsafe fn dot_q4_vnni_masked(
+unsafe fn dot_q4_simd_masked<const VNNI: bool>(
     p: *const u8,
     sc: f32,
     xq: &Qwen4QuantInputBatch,
     toks: &[usize],
 ) -> [f32; Q4_MAX_BATCH] {
     match toks.len() {
-        1 => dot_q4_vnni_nt::<1>(p, sc, xq, toks),
-        2 => dot_q4_vnni_nt::<2>(p, sc, xq, toks),
-        3 => dot_q4_vnni_nt::<3>(p, sc, xq, toks),
-        _ => dot_q4_vnni_nt::<4>(p, sc, xq, toks),
+        1 => dot_q4_simd_nt::<VNNI, 1>(p, sc, xq, toks),
+        2 => dot_q4_simd_nt::<VNNI, 2>(p, sc, xq, toks),
+        3 => dot_q4_simd_nt::<VNNI, 3>(p, sc, xq, toks),
+        _ => dot_q4_simd_nt::<VNNI, 4>(p, sc, xq, toks),
     }
 }
 
 /// Fused Gate + Up VEX AVX-VNNI dot product for `Q4` (`H = 2048`, 32 iterations).
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
-unsafe fn dot_pair_q4_vnni_nt<const NT: usize>(
+#[target_feature(enable = "avx2,fma")]
+unsafe fn dot_pair_q4_simd_nt<const VNNI: bool, const NT: usize>(
     gp: *const u8,
     g_sc: f32,
     up: *const u8,
@@ -1795,16 +1804,16 @@ unsafe fn dot_pair_q4_vnni_nt<const NT: usize>(
             let x1 = _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i);
 
             let rg = _mm256_loadu_si256(gp.add(off) as *const __m256i);
-            ga0 = dpbusd_vex(ga0, _mm256_shuffle_epi8(lut16, _mm256_and_si256(rg, maskf)), x0);
-            ga1 = dpbusd_vex(
+            ga0 = dot_accumulate::<VNNI>(ga0, _mm256_shuffle_epi8(lut16, _mm256_and_si256(rg, maskf)), x0);
+            ga1 = dot_accumulate::<VNNI>(
                 ga1,
                 _mm256_shuffle_epi8(lut16, _mm256_and_si256(_mm256_srli_epi16(rg, 4), maskf)),
                 x1,
             );
 
             let ru = _mm256_loadu_si256(up.add(off) as *const __m256i);
-            ua0 = dpbusd_vex(ua0, _mm256_shuffle_epi8(lut16, _mm256_and_si256(ru, maskf)), x0);
-            ua1 = dpbusd_vex(
+            ua0 = dot_accumulate::<VNNI>(ua0, _mm256_shuffle_epi8(lut16, _mm256_and_si256(ru, maskf)), x0);
+            ua1 = dot_accumulate::<VNNI>(
                 ua1,
                 _mm256_shuffle_epi8(lut16, _mm256_and_si256(_mm256_srli_epi16(ru, 4), maskf)),
                 x1,
@@ -1822,21 +1831,21 @@ unsafe fn dot_pair_q4_vnni_nt<const NT: usize>(
                         lut16,
                         _mm256_and_si256(_mm256_srli_epi16(raw, 4), maskf),
                     );
-                    $a0 = dpbusd_vex($a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
-                    $a1 = dpbusd_vex($a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
+                    $a0 = dot_accumulate::<VNNI>($a0, w0, _mm256_load_si256(xp0.add(xbase) as *const __m256i));
+                    $a1 = dot_accumulate::<VNNI>($a1, w0, _mm256_load_si256(xp1.add(xbase) as *const __m256i));
                     if NT >= 3 {
-                        $a2 = dpbusd_vex($a2, w0, _mm256_load_si256(xp2.add(xbase) as *const __m256i));
+                        $a2 = dot_accumulate::<VNNI>($a2, w0, _mm256_load_si256(xp2.add(xbase) as *const __m256i));
                     }
                     if NT >= 4 {
-                        $a3 = dpbusd_vex($a3, w0, _mm256_load_si256(xp3.add(xbase) as *const __m256i));
+                        $a3 = dot_accumulate::<VNNI>($a3, w0, _mm256_load_si256(xp3.add(xbase) as *const __m256i));
                     }
-                    $a0 = dpbusd_vex($a0, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
-                    $a1 = dpbusd_vex($a1, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
+                    $a0 = dot_accumulate::<VNNI>($a0, w1, _mm256_load_si256(xp0.add(xbase + 32) as *const __m256i));
+                    $a1 = dot_accumulate::<VNNI>($a1, w1, _mm256_load_si256(xp1.add(xbase + 32) as *const __m256i));
                     if NT >= 3 {
-                        $a2 = dpbusd_vex($a2, w1, _mm256_load_si256(xp2.add(xbase + 32) as *const __m256i));
+                        $a2 = dot_accumulate::<VNNI>($a2, w1, _mm256_load_si256(xp2.add(xbase + 32) as *const __m256i));
                     }
                     if NT >= 4 {
-                        $a3 = dpbusd_vex($a3, w1, _mm256_load_si256(xp3.add(xbase + 32) as *const __m256i));
+                        $a3 = dot_accumulate::<VNNI>($a3, w1, _mm256_load_si256(xp3.add(xbase + 32) as *const __m256i));
                     }
                 }};
             }
@@ -1965,8 +1974,8 @@ unsafe fn axpy_q4_f32_one_nt<const NT: usize>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
-unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
+#[target_feature(enable = "avx2,fma")]
+unsafe fn run_dense_chunk_simd_nt<const VNNI: bool, const NT: usize>(
     view: Qwen4ColdExpertView<'_>,
     weights: [f32; Q4_MAX_BATCH],
     xq: &Qwen4QuantInputBatch,
@@ -2005,7 +2014,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     let gl0 = Qwen4ColdExpertView::lsb1_gate_row(l1, j);
                     let (ub0, db0) = Qwen4ColdExpertView::base2_neuron(b2, j);
                     let (ul0, dl0) = Qwen4ColdExpertView::lsb1_neuron(l1, j);
-                    let (gv0, uv0) = dot_pair_p23_vnni_nt::<true, 1>(
+                    let (gv0, uv0) = dot_pair_p23_simd_nt::<VNNI, true, 1>(
                         gb0.as_ptr(),
                         gl0.as_ptr(),
                         view.gate_scale_at(j),
@@ -2025,7 +2034,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     let gl1 = Qwen4ColdExpertView::lsb1_gate_row(l1, j2);
                     let (ub1, db1) = Qwen4ColdExpertView::base2_neuron(b2, j2);
                     let (ul1, dl1) = Qwen4ColdExpertView::lsb1_neuron(l1, j2);
-                    let (gv1, uv1) = dot_pair_p23_vnni_nt::<true, 1>(
+                    let (gv1, uv1) = dot_pair_p23_simd_nt::<VNNI, true, 1>(
                         gb1.as_ptr(),
                         gl1.as_ptr(),
                         view.gate_scale_at(j2),
@@ -2056,7 +2065,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     let gl = Qwen4ColdExpertView::lsb1_gate_row(l1, j);
                     let (ub, db) = Qwen4ColdExpertView::base2_neuron(b2, j);
                     let (ul, dl) = Qwen4ColdExpertView::lsb1_neuron(l1, j);
-                    let (gvals, uvals) = dot_pair_p23_vnni_nt::<true, 1>(
+                    let (gvals, uvals) = dot_pair_p23_simd_nt::<VNNI, true, 1>(
                         gb.as_ptr(),
                         gl.as_ptr(),
                         view.gate_scale_at(j),
@@ -2097,7 +2106,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     let g_sc = view.gate_scale_at(j);
                     let u_sc = view.up_scale_at(j);
                     let dn_sc = view.dn_scale_at(j);
-                    let (gvals, uvals) = dot_pair_p23_vnni_nt::<true, NT>(
+                    let (gvals, uvals) = dot_pair_p23_simd_nt::<VNNI, true, NT>(
                         gb.as_ptr(),
                         gl.as_ptr(),
                         g_sc,
@@ -2140,7 +2149,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     }
                     let gb0 = Qwen4ColdExpertView::base2_gate_row(b2, j);
                     let (ub0, db0) = Qwen4ColdExpertView::base2_neuron(b2, j);
-                    let (gv0, uv0) = dot_pair_p23_vnni_nt::<false, 1>(
+                    let (gv0, uv0) = dot_pair_p23_simd_nt::<VNNI, false, 1>(
                         gb0.as_ptr(),
                         std::ptr::null(),
                         view.gate_scale_at(j),
@@ -2158,7 +2167,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     let j2 = j + 1;
                     let gb1 = Qwen4ColdExpertView::base2_gate_row(b2, j2);
                     let (ub1, db1) = Qwen4ColdExpertView::base2_neuron(b2, j2);
-                    let (gv1, uv1) = dot_pair_p23_vnni_nt::<false, 1>(
+                    let (gv1, uv1) = dot_pair_p23_simd_nt::<VNNI, false, 1>(
                         gb1.as_ptr(),
                         std::ptr::null(),
                         view.gate_scale_at(j2),
@@ -2187,7 +2196,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                 if j < j1 {
                     let gb = Qwen4ColdExpertView::base2_gate_row(b2, j);
                     let (ub, db) = Qwen4ColdExpertView::base2_neuron(b2, j);
-                    let (gvals, uvals) = dot_pair_p23_vnni_nt::<false, 1>(
+                    let (gvals, uvals) = dot_pair_p23_simd_nt::<VNNI, false, 1>(
                         gb.as_ptr(),
                         std::ptr::null(),
                         view.gate_scale_at(j),
@@ -2226,7 +2235,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                     let g_sc = view.gate_scale_at(j);
                     let u_sc = view.up_scale_at(j);
                     let dn_sc = view.dn_scale_at(j);
-                    let (gvals, uvals) = dot_pair_p23_vnni_nt::<false, NT>(
+                    let (gvals, uvals) = dot_pair_p23_simd_nt::<VNNI, false, NT>(
                         gb.as_ptr(),
                         std::ptr::null(),
                         g_sc,
@@ -2267,7 +2276,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
                 let g_sc = view.gate_scale_at(j);
                 let u_sc = view.up_scale_at(j);
                 let dn_sc = view.dn_scale_at(j);
-                let (gvals, uvals) = dot_pair_q4_vnni_nt::<NT>(
+                let (gvals, uvals) = dot_pair_q4_simd_nt::<VNNI, NT>(
                     gq.as_ptr(),
                     g_sc,
                     uq.as_ptr(),
@@ -2287,7 +2296,7 @@ unsafe fn run_dense_chunk_vnni_nt<const NT: usize>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
+#[target_feature(enable = "avx2,fma")]
 #[inline]
 unsafe fn axpy_p23_f32_one_masked<const Q3: bool>(
     b_ptr: *const u8,
@@ -2305,7 +2314,7 @@ unsafe fn axpy_p23_f32_one_masked<const Q3: bool>(
 }
 
 #[cfg(target_arch = "x86_64")]
-#[target_feature(enable = "avx2,fma,avxvnni")]
+#[target_feature(enable = "avx2,fma")]
 #[inline]
 unsafe fn axpy_q4_f32_one_masked(
     p: *const u8,
@@ -2322,7 +2331,7 @@ unsafe fn axpy_q4_f32_one_masked(
 }
 
 // =========================================================================
-// Portable Bit-Compatible Scalar Fallback Kernels (`H = 2048`, ARM64 / Non-VNNI)
+// Portable Bit-Compatible Scalar Fallback Kernels (`H = 2048`, ARM64 / no AVX2 + FMA)
 // =========================================================================
 
 #[inline]
@@ -2532,24 +2541,24 @@ fn decode_tok_mask(tok_mask: u8, batch: usize) -> ([usize; Q4_MAX_BATCH], usize)
 }
 
 #[inline(always)]
-fn dispatch_dot(
+fn dispatch_dot<const VNNI: bool>(
     view: Qwen4ColdExpertView<'_>,
     b2_or_q4: &[u8],
     l1_opt: Option<&[u8]>,
     sc: f32,
     xq: &Qwen4QuantInputBatch,
     toks: &[usize],
-    use_vnni: bool,
+    use_simd: bool,
 ) -> [f32; Q4_MAX_BATCH] {
     #[cfg(not(target_arch = "x86_64"))]
-    let _ = use_vnni;
+    let _ = use_simd;
 
     match view {
         Qwen4ColdExpertView::Q2(_) => {
             #[cfg(target_arch = "x86_64")]
-            if use_vnni {
+            if use_simd {
                 return unsafe {
-                    dot_p23_vnni_masked::<false>(b2_or_q4.as_ptr(), std::ptr::null(), sc, xq, toks)
+                    dot_p23_simd_masked::<VNNI, false>(b2_or_q4.as_ptr(), std::ptr::null(), sc, xq, toks)
                 };
             }
             dot_p23_scalar_masked::<false>(b2_or_q4, None, sc, xq, toks)
@@ -2557,17 +2566,17 @@ fn dispatch_dot(
         Qwen4ColdExpertView::Q3(_, _) => {
             let l_sl = l1_opt.expect("Q3 requires LSB-1b row");
             #[cfg(target_arch = "x86_64")]
-            if use_vnni {
+            if use_simd {
                 return unsafe {
-                    dot_p23_vnni_masked::<true>(b2_or_q4.as_ptr(), l_sl.as_ptr(), sc, xq, toks)
+                    dot_p23_simd_masked::<VNNI, true>(b2_or_q4.as_ptr(), l_sl.as_ptr(), sc, xq, toks)
                 };
             }
             dot_p23_scalar_masked::<true>(b2_or_q4, Some(l_sl), sc, xq, toks)
         }
         Qwen4ColdExpertView::Q4(_) => {
             #[cfg(target_arch = "x86_64")]
-            if use_vnni {
-                return unsafe { dot_q4_vnni_masked(b2_or_q4.as_ptr(), sc, xq, toks) };
+            if use_simd {
+                return unsafe { dot_q4_simd_masked::<VNNI>(b2_or_q4.as_ptr(), sc, xq, toks) };
             }
             dot_q4_scalar_masked(b2_or_q4, sc, xq, toks)
         }
@@ -2619,6 +2628,26 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
     swiglu_limit: Option<f32>,
     y_rot_out: &mut [f32],
 ) {
+    // Specialize once per batch. Neither dot loop branches on CPU features.
+    let run = if has_avx_vnni() {
+        run_cold::<true>
+    } else {
+        run_cold::<false>
+    };
+    run(pool, scratch, experts, xq, keep_k, n_threads, swiglu_limit, y_rot_out);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_cold<const VNNI: bool>(
+    pool: &CpuSpinPool,
+    scratch: &mut Qwen4CpuScratch,
+    experts: &[(Qwen4ColdExpertView<'_>, u8, [f32; Q4_MAX_BATCH])],
+    xq: &Qwen4QuantInputBatch,
+    keep_k: usize,
+    n_threads: usize,
+    swiglu_limit: Option<f32>,
+    y_rot_out: &mut [f32],
+) {
     let batch = xq.batch;
     if experts.is_empty() || batch == 0 || keep_k == 0 {
         return;
@@ -2659,7 +2688,14 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
     let nt = n_threads.min(pool.max_threads()).max(1);
     let k = keep_k.min(Q4_MOE_INTER);
     let total_rows = n_exp * Q4_MOE_INTER;
-    let use_vnni = has_avx_vnni();
+    #[cfg(target_arch = "x86_64")]
+    let use_simd = if VNNI {
+        has_avx_vnni()
+    } else {
+        std::arch::is_x86_feature_detected!("avx2") && std::arch::is_x86_feature_detected!("fma")
+    };
+    #[cfg(not(target_arch = "x86_64"))]
+    let use_simd = false;
     let stride_y = batch * Q4_HIDDEN;
 
     // =================================================================
@@ -2717,10 +2753,10 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                 let toks = &tok_lists_ref[ei][..tok_lens_ref[ei]];
 
                 #[cfg(target_arch = "x86_64")]
-                if use_vnni {
+                if use_simd {
                     unsafe {
                         match toks.len() {
-                            1 => run_dense_chunk_vnni_nt::<1>(
+                            1 => run_dense_chunk_simd_nt::<VNNI, 1>(
                                 view,
                                 weights,
                                 xq,
@@ -2731,7 +2767,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                 local_p23.as_mut_ptr(),
                                 local_q4.as_mut_ptr(),
                             ),
-                            2 => run_dense_chunk_vnni_nt::<2>(
+                            2 => run_dense_chunk_simd_nt::<VNNI, 2>(
                                 view,
                                 weights,
                                 xq,
@@ -2742,7 +2778,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                 local_p23.as_mut_ptr(),
                                 local_q4.as_mut_ptr(),
                             ),
-                            3 => run_dense_chunk_vnni_nt::<3>(
+                            3 => run_dense_chunk_simd_nt::<VNNI, 3>(
                                 view,
                                 weights,
                                 xq,
@@ -2753,7 +2789,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                 local_p23.as_mut_ptr(),
                                 local_q4.as_mut_ptr(),
                             ),
-                            _ => run_dense_chunk_vnni_nt::<4>(
+                            _ => run_dense_chunk_simd_nt::<VNNI, 4>(
                                 view,
                                 weights,
                                 xq,
@@ -2847,16 +2883,16 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                     let vals = match view {
                         Qwen4ColdExpertView::Q2(b2) => {
                             let row = Qwen4ColdExpertView::base2_gate_row(b2, j);
-                            dispatch_dot(view, row, None, sc, xq, toks, use_vnni)
+                            dispatch_dot::<VNNI>(view, row, None, sc, xq, toks, use_simd)
                         }
                         Qwen4ColdExpertView::Q3(b2, l1) => {
                             let rb = Qwen4ColdExpertView::base2_gate_row(b2, j);
                             let rl = Qwen4ColdExpertView::lsb1_gate_row(l1, j);
-                            dispatch_dot(view, rb, Some(rl), sc, xq, toks, use_vnni)
+                            dispatch_dot::<VNNI>(view, rb, Some(rl), sc, xq, toks, use_simd)
                         }
                         Qwen4ColdExpertView::Q4(q4) => {
                             let row = Qwen4ColdExpertView::q4_gate_row(q4, j);
-                            dispatch_dot(view, row, None, sc, xq, toks, use_vnni)
+                            dispatch_dot::<VNNI>(view, row, None, sc, xq, toks, use_simd)
                         }
                     };
                     let mut max_sc = 0.0f32;
@@ -2893,16 +2929,16 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                         let vals = match view {
                             Qwen4ColdExpertView::Q2(b2) => {
                                 let row = Qwen4ColdExpertView::base2_gate_row(b2, j);
-                                dispatch_dot(view, row, None, sc, xq, toks, use_vnni)
+                                dispatch_dot::<VNNI>(view, row, None, sc, xq, toks, use_simd)
                             }
                             Qwen4ColdExpertView::Q3(b2, l1) => {
                                 let rb = Qwen4ColdExpertView::base2_gate_row(b2, j);
                                 let rl = Qwen4ColdExpertView::lsb1_gate_row(l1, j);
-                                dispatch_dot(view, rb, Some(rl), sc, xq, toks, use_vnni)
+                                dispatch_dot::<VNNI>(view, rb, Some(rl), sc, xq, toks, use_simd)
                             }
                             Qwen4ColdExpertView::Q4(q4) => {
                                 let row = Qwen4ColdExpertView::q4_gate_row(q4, j);
-                                dispatch_dot(view, row, None, sc, xq, toks, use_vnni)
+                                dispatch_dot::<VNNI>(view, row, None, sc, xq, toks, use_simd)
                             }
                         };
                         let mut max_sc = 0.0f32;
@@ -3007,7 +3043,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                     let mut coeffs = [0.0f32; Q4_MAX_BATCH];
 
                     #[cfg(target_arch = "x86_64")]
-                    if use_vnni {
+                    if use_simd {
                         // Fast 2-neuron fused axpy for the 70%-common NT == 1 Q3/Q2 case
                         if toks.len() == 1
                             && idx + 1 < i1
@@ -3021,7 +3057,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                     let (ub0, db0) = Qwen4ColdExpertView::base2_neuron(b2, j);
                                     let (ul0, dl0) = Qwen4ColdExpertView::lsb1_neuron(l1, j);
                                     let uv0 = unsafe {
-                                        dot_p23_vnni_nt::<true, 1>(
+                                        dot_p23_simd_nt::<VNNI, true, 1>(
                                             ub0.as_ptr(),
                                             ul0.as_ptr(),
                                             view.up_scale_at(j),
@@ -3036,7 +3072,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                     let (ub1, db1) = Qwen4ColdExpertView::base2_neuron(b2, j2);
                                     let (ul1, dl1) = Qwen4ColdExpertView::lsb1_neuron(l1, j2);
                                     let uv1 = unsafe {
-                                        dot_p23_vnni_nt::<true, 1>(
+                                        dot_p23_simd_nt::<VNNI, true, 1>(
                                             ub1.as_ptr(),
                                             ul1.as_ptr(),
                                             view.up_scale_at(j2),
@@ -3066,7 +3102,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                 Qwen4ColdExpertView::Q2(b2) => {
                                     let (ub0, db0) = Qwen4ColdExpertView::base2_neuron(b2, j);
                                     let uv0 = unsafe {
-                                        dot_p23_vnni_nt::<false, 1>(
+                                        dot_p23_simd_nt::<VNNI, false, 1>(
                                             ub0.as_ptr(),
                                             std::ptr::null(),
                                             view.up_scale_at(j),
@@ -3080,7 +3116,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
 
                                     let (ub1, db1) = Qwen4ColdExpertView::base2_neuron(b2, j2);
                                     let uv1 = unsafe {
-                                        dot_p23_vnni_nt::<false, 1>(
+                                        dot_p23_simd_nt::<VNNI, false, 1>(
                                             ub1.as_ptr(),
                                             std::ptr::null(),
                                             view.up_scale_at(j2),
@@ -3114,7 +3150,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                             Qwen4ColdExpertView::Q2(b2) => {
                                 let (ub, db) = Qwen4ColdExpertView::base2_neuron(b2, j);
                                 let uvals = unsafe {
-                                    dot_p23_vnni_masked::<false>(
+                                    dot_p23_simd_masked::<VNNI, false>(
                                         ub.as_ptr(),
                                         std::ptr::null(),
                                         view.up_scale_at(j),
@@ -3141,7 +3177,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                                 let (ub, db) = Qwen4ColdExpertView::base2_neuron(b2, j);
                                 let (ul, dl) = Qwen4ColdExpertView::lsb1_neuron(l1, j);
                                 let uvals = unsafe {
-                                    dot_p23_vnni_masked::<true>(
+                                    dot_p23_simd_masked::<VNNI, true>(
                                         ub.as_ptr(),
                                         ul.as_ptr(),
                                         view.up_scale_at(j),
@@ -3167,7 +3203,7 @@ pub fn run_qwen4_cold_experts_masked_add_with_scratch(
                             Qwen4ColdExpertView::Q4(q4) => {
                                 let (uq, dq) = Qwen4ColdExpertView::q4_neuron(q4, j);
                                 let uvals = unsafe {
-                                    dot_q4_vnni_masked(uq.as_ptr(), view.up_scale_at(j), xq, toks)
+                                    dot_q4_simd_masked::<VNNI>(uq.as_ptr(), view.up_scale_at(j), xq, toks)
                                 };
                                 for &t in toks {
                                     let gs =
@@ -3299,6 +3335,33 @@ mod tests {
     use flact_core::q23::{decode_row_q2_ref, decode_row_q3_ref, encode_row_prog23};
     use flact_core::q4::{decode_row_q4_ref, encode_row_q4};
     use flact_core::wht::Rng;
+
+    #[cfg(target_arch = "x86_64")]
+    #[test]
+    fn bounded_avx2_dots_match_wrapping_scalar() {
+        if !std::arch::is_x86_feature_detected!("avx2") || !std::arch::is_x86_feature_detected!("fma") {
+            return;
+        }
+        use std::arch::x86_64::*;
+        for w in [0u8, 26, 36, 54] {
+            for x in [i8::MIN, -1, 0, 1, i8::MAX] {
+                let initial = [i32::MIN, i32::MAX, 1, -1, 2, -2, 0, 42];
+                let expected = initial.map(|v| v.wrapping_add(4 * i32::from(w) * i32::from(x)));
+                unsafe {
+                    let acc = _mm256_loadu_si256(initial.as_ptr().cast());
+                    let a = _mm256_set1_epi8(w as i8);
+                    let b = _mm256_set1_epi8(x);
+                    let mut got = [0i32; 8];
+                    _mm256_storeu_si256(got.as_mut_ptr().cast(), dot_accumulate::<false>(acc, a, b));
+                    assert_eq!(got, expected);
+                    if has_avx_vnni() {
+                        _mm256_storeu_si256(got.as_mut_ptr().cast(), dot_accumulate::<true>(acc, a, b));
+                        assert_eq!(got, expected);
+                    }
+                }
+            }
+        }
+    }
 
     fn cosine_sim(a: &[f32], b: &[f32]) -> f64 {
         let (mut dot, mut na, mut nb) = (0.0f64, 0.0f64, 0.0f64);
@@ -4060,7 +4123,7 @@ mod tests {
                             let (ub, _) = Qwen4ColdExpertView::base2_neuron(&b_ref[ei], j);
                             let (ul, _) = Qwen4ColdExpertView::lsb1_neuron(&l_ref[ei], j);
                             let (g, u) = unsafe {
-                                dot_pair_p23_vnni_nt::<true, 1>(
+                                dot_pair_p23_simd_nt::<true, true, 1>(
                                     gb.as_ptr(),
                                     gl.as_ptr(),
                                     1.0,
